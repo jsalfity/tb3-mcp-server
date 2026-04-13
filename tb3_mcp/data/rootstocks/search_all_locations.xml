@@ -1,0 +1,48 @@
+<!--
+Rootstock: search_all_locations
+Description: Full tree — navigate to each location in random order, spin 360° at each
+  while watching camera, stop as soon as the object is found.
+  Returns SUCCESS if the object is found at any location.
+  Returns FAILURE if all locations are exhausted without detection.
+Usage: Full standalone tree. Combine with ApproachObject after this subtree succeeds.
+-->
+<root BTCPP_format="4">
+    <BehaviorTree ID="MainTree">
+        <Sequence name="main">
+            <SetLocations name="set_locations" num_locs="{num_locs}" loc_names="{loc_names}" loc_poses="{loc_poses}"/>
+            <RetryUntilSuccessful num_attempts="{num_locs}">
+                <Sequence name="search_location">
+                    <GetLocationFromQueue name="get_loc" loc_names="{loc_names}" target_location="{target_location}"/>
+                    <GoToPose name="go_to_loc" loc="{target_location}" loc_poses="{loc_poses}"/>
+                    <Parallel success_count="1" failure_count="1">
+                        <Inverter>
+                            <Rotate name="spin_360" target_yaw="6.28"/>
+                        </Inverter>
+                        <DetectLive name="watch_camera" target_color="red"/>
+                    </Parallel>
+                </Sequence>
+            </RetryUntilSuccessful>
+        </Sequence>
+    </BehaviorTree>
+    <TreeNodesModel>
+        <Action ID="SetLocations">
+            <output_port name="num_locs"/>
+            <output_port name="loc_names"/>
+            <output_port name="loc_poses"/>
+        </Action>
+        <Action ID="GetLocationFromQueue">
+            <inout_port name="loc_names"/>
+            <output_port name="target_location"/>
+        </Action>
+        <Action ID="GoToPose">
+            <input_port name="loc"/>
+            <input_port name="loc_poses"/>
+        </Action>
+        <Action ID="Rotate">
+            <input_port name="target_yaw"/>
+        </Action>
+        <Action ID="DetectLive">
+            <input_port name="target_color"/>
+        </Action>
+    </TreeNodesModel>
+</root>

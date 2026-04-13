@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tb3-mcp-server"
+version = "0.1.0"
+requires-python = ">=3.10"
+dependencies = [
+    "fastmcp>=0.2.0",
+    "mcp>=1.0.0",
+    "pyyaml>=6.0",
+    "bt-mcp-server",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["tb3_mcp*"]
+
+[project.scripts]
+tb3-mcp-server = "tb3_mcp.server:main"

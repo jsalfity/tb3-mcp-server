@@ -1,0 +1,15 @@
+<!--
+Rootstock: rotate_scan
+Description: Spin 360° in place while watching the camera for a colored object.
+  Returns SUCCESS if the object is detected during the rotation.
+  Returns FAILURE if the full rotation completes without detection.
+Usage: Drop this Parallel subtree anywhere a single-location scan is needed.
+  Replace target_color with the desired color literal ('red', 'blue', 'green').
+  Replace target_yaw with the desired rotation angle in radians (6.28 = 360°).
+-->
+<Parallel success_count="1" failure_count="1">
+    <Inverter>
+        <Rotate name="spin" target_yaw="6.28"/>
+    </Inverter>
+    <DetectLive name="watch_camera" target_color="red"/>
+</Parallel>

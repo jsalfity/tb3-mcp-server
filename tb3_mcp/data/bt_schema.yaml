@@ -1,0 +1,199 @@
+format: btcpp_xml
+version: "4"
+
+description: >
+  BT.CPP v4 XML format for the TurtleBot3 autonomy stack. Trees are loaded by the
+  C++ autonomy_node and ticked at 500ms. The robot uses Nav2 for navigation and an
+  HSV camera pipeline for object detection.
+
+required_structure:
+  root_element: root
+  root_attributes:
+    BTCPP_format: "4"
+  tree_element: BehaviorTree
+  tree_attributes:
+    ID: MainTree
+  model_element: TreeNodesModel
+  note: >
+    Every XML must have exactly: <root BTCPP_format="4"><BehaviorTree ID="MainTree">
+    ... tree body ...</BehaviorTree><TreeNodesModel>...</TreeNodesModel></root>
+
+blackboard_refs:
+  syntax: "{key_name}"
+  description: >
+    Wrap a blackboard key name in curly braces to read/write the blackboard.
+    Example: loc="{target_location}" reads target_location from the blackboard.
+    Example: loc="home" is a literal string, not a blackboard ref.
+
+control_flow_nodes:
+  Sequence:
+    description: >
+      Executes children left-to-right. Returns FAILURE on the first child that fails,
+      SUCCESS if all children succeed. Use for ordered steps that must all complete.
+    attributes: {}
+    example: "<Sequence name=\"my_seq\">...</Sequence>"
+
+  Fallback:
+    description: >
+      Tries children left-to-right. Returns SUCCESS on the first child that succeeds,
+      FAILURE if all children fail. Use to express "try A, if that fails try B".
+    attributes: {}
+    example: "<Fallback name=\"my_fallback\">...</Fallback>"
+
+  RetryUntilSuccessful:
+    description: >
+      Retries its single child up to num_attempts times until it returns SUCCESS.
+      Returns FAILURE if all attempts fail. Use with num_attempts="{num_locs}" to
+      iterate through all locations.
+    attributes:
+      num_attempts:
+        required: true
+        note: "Typically '{num_locs}' (from SetLocations blackboard output)"
+    example: "<RetryUntilSuccessful num_attempts=\"{num_locs}\">...</RetryUntilSuccessful>"
+
+  AlwaysSuccess:
+    description: >
+      Leaf node that always returns SUCCESS regardless of children. Use inside a
+      Fallback as the last branch to prevent the Fallback from propagating FAILURE
+      upward (e.g. when you want to continue the tree even if object was not found).
+    attributes: {}
+    example: "<AlwaysSuccess/>"
+
+  Parallel:
+    description: >
+      Ticks all children simultaneously every BT tick. Returns SUCCESS when
+      success_count children have succeeded, FAILURE when failure_count children
+      have failed. Both attributes are required integers.
+      Use with Inverter + Rotate + DetectLive to scan a room while watching the camera:
+        success_count="1" failure_count="1" means: succeed when any child succeeds,
+        fail when any child fails.
+    attributes:
+      success_count:
+        required: true
+        note: "Number of children that must succeed for Parallel to return SUCCESS"
+      failure_count:
+        required: true
+        note: "Number of children that must fail for Parallel to return FAILURE"
+    example: "<Parallel success_count=\"1\" failure_count=\"1\">...</Parallel>"
+
+  Inverter:
+    description: >
+      Decorator node with exactly one child. Inverts the child's result: SUCCESS
+      becomes FAILURE, FAILURE becomes SUCCESS, RUNNING stays RUNNING.
+      Use to wrap Rotate inside Parallel so that when the full rotation completes
+      (Rotate returns SUCCESS), the Parallel sees FAILURE and terminates — ensuring
+      the search fails if the object was not found during the spin.
+    attributes: {}
+    example: "<Inverter><Rotate target_yaw=\"6.28\"/></Inverter>"
+
+action_nodes:
+  SetLocations:
+    xml: "<SetLocations name=\"set_locations\" num_locs=\"{num_locs}\" loc_names=\"{loc_names}\" loc_poses=\"{loc_poses}\"/>"
+    ports:
+      num_locs: output_port
+      loc_names: output_port
+      loc_poses: output_port
+    model: |
+      <Action ID="SetLocations">
+        <output_port name="num_locs"/>
+        <output_port name="loc_names"/>
+        <output_port name="loc_poses"/>
+      </Action>
+
+  GetLocationFromQueue:
+    xml: "<GetLocationFromQueue name=\"get_loc\" loc_names=\"{loc_names}\" target_location=\"{target_location}\"/>"
+    ports:
+      loc_names: inout_port
+      target_location: output_port
+    note: "loc_names is inout_port (not input_port) — it is consumed from the queue as locations are popped."
+    model: |
+      <Action ID="GetLocationFromQueue">
+        <inout_port name="loc_names"/>
+        <output_port name="target_location"/>
+      </Action>
+
+  GoToPose:
+    xml_literal: "<GoToPose name=\"go_to_pose\" loc=\"home\" loc_poses=\"{loc_poses}\"/>"
+    xml_blackboard: "<GoToPose name=\"go_to_loc\" loc=\"{target_location}\" loc_poses=\"{loc_poses}\"/>"
+    ports:
+      loc: input_port
+      loc_poses: input_port
+    model: |
+      <Action ID="GoToPose">
+        <input_port name="loc"/>
+        <input_port name="loc_poses"/>
+      </Action>
+
+  LookForObject:
+    xml: "<LookForObject name=\"look_for_obj\" target_color=\"red\"/>"
+    ports:
+      target_color: input_port
+    note: "target_color must be a literal string: 'red', 'blue', or 'green'."
+    model: |
+      <Action ID="LookForObject">
+          <input_port name="target_color"/>
+      </Action>
+
+  Rotate:
+    xml: "<Rotate name=\"spin_360\" target_yaw=\"6.28\"/>"
+    ports:
+      target_yaw: input_port
+    note: >
+      target_yaw is in radians. 6.28 = 360°, 3.14 = 180°.
+      Wraps Nav2 Spin action — uses collision detection and TF-accurate yaw tracking.
+      Designed to be wrapped in <Inverter> inside a <Parallel> with DetectLive.
+    model: |
+      <Action ID="Rotate">
+          <input_port name="target_yaw"/>
+      </Action>
+
+  DetectLive:
+    xml: "<DetectLive name=\"watch_camera\" target_color=\"red\"/>"
+    ports:
+      target_color: input_port
+    note: >
+      Returns RUNNING (not FAILURE) while no object is visible.
+      Returns SUCCESS when object is detected.
+      Must be used inside a Parallel node — it never terminates on its own.
+      Standard pattern:
+        <Parallel success_count="1" failure_count="1">
+          <Inverter><Rotate name="spin" target_yaw="6.28"/></Inverter>
+          <DetectLive name="watch" target_color="red"/>
+        </Parallel>
+    model: |
+      <Action ID="DetectLive">
+          <input_port name="target_color"/>
+      </Action>
+
+  ApproachObject:
+    xml: "<ApproachObject name=\"approach\" target_color=\"red\"/>"
+    xml_with_stop: "<ApproachObject name=\"approach\" target_color=\"red\" stop_size_px=\"120\"/>"
+    ports:
+      target_color: input_port
+      stop_size_px: input_port (optional, default 100)
+    note: >
+      Visual proportional control: centers object in frame via angular velocity,
+      drives forward at 0.15 m/s. Returns SUCCESS when blob size >= stop_size_px
+      (robot is approximately 0.5m from object at default 100px).
+      Returns FAILURE if object is lost from view.
+      Use after the Parallel(Rotate + DetectLive) scan to approach the found object.
+    model: |
+      <Action ID="ApproachObject">
+          <input_port name="target_color"/>
+          <input_port name="stop_size_px"/>
+      </Action>
+
+tree_nodes_model:
+  description: >
+    The <TreeNodesModel> section must list every action node ID used in the tree body,
+    with its port declarations. Control flow nodes (Sequence, Fallback, etc.) do NOT
+    need to appear in TreeNodesModel.
+  required: true
+
+standard_pattern:
+  description: >
+    All trees must start with SetLocations to populate the blackboard. GoToPose
+    always needs loc_poses="{loc_poses}" to find the pose for a location name.
+    Use list_rootstocks() to retrieve reusable BT subtree templates (rootstocks)
+    that demonstrate correct compositions of the skill library.
+  opening_node: SetLocations

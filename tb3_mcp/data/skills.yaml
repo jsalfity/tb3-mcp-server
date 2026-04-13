@@ -1,0 +1,112 @@
+skills:
+  - name: SetLocations
+    description: >
+      Loads all named locations and their Nav2 poses from the location file into the
+      blackboard. Must always be the first node in the tree. Populates three blackboard
+      keys: num_locs (int), loc_names (queue of location name strings), loc_poses (map
+      of name -> pose). Has no input ports; all outputs are written automatically.
+    params: {}
+    outputs:
+      - num_locs
+      - loc_names
+      - loc_poses
+
+  - name: GetLocationFromQueue
+    description: >
+      Pops the next location name from the loc_names queue and writes it to the
+      target_location blackboard key. Returns FAILURE when the queue is empty (all
+      locations visited). Use inside a RetryUntilSuccessful with num_attempts="{num_locs}"
+      to iterate through every location sequentially.
+    params:
+      loc_names:
+        type: blackboard_ref
+        required: true
+        note: "Must be the blackboard key written by SetLocations: loc_names='{loc_names}'"
+    outputs:
+      - target_location
+
+  - name: GoToPose
+    description: >
+      Sends a Nav2 NavigateToPose goal to drive the robot to a named location. Blocks
+      until Nav2 reports success or failure. The 'loc' attribute can be either a literal
+      location name (e.g. loc="home") or a blackboard reference (e.g. loc="{target_location}").
+      loc_poses must always reference the blackboard key from SetLocations.
+    params:
+      loc:
+        type: string_or_blackboard_ref
+        required: true
+        note: >
+          Literal name (e.g. 'home', 'bedroom') for a fixed destination, or
+          blackboard ref '{target_location}' when iterating locations.
+      loc_poses:
+        type: blackboard_ref
+        required: true
+        note: "Always set to '{loc_poses}' (populated by SetLocations)"
+    outputs: []
+
+  - name: LookForObject
+    description: >
+      Subscribes to the robot camera feed and uses HSV color thresholding +
+      SimpleBlobDetector to search for a colored object. Returns SUCCESS if the
+      object is detected in the current frame, FAILURE otherwise. The target color
+      must be specified directly in the XML via the target_color attribute.
+      Supported colors: 'red', 'blue', 'green'.
+    params:
+      target_color:
+        type: string
+        required: true
+        note: "Color of the object to find. Must be one of: 'red', 'blue', 'green'"
+    outputs: []
+
+  - name: Rotate
+    description: >
+      Rotates the robot in place by a specified angle (in radians) using the Nav2
+      Spin behavior server action. Returns SUCCESS when the target yaw is reached,
+      FAILURE on timeout or collision. Use 6.28 for a full 360° rotation.
+      Designed to be composed inside a Parallel node with DetectLive to scan a room
+      while watching the camera simultaneously.
+    params:
+      target_yaw:
+        type: float
+        required: true
+        note: "Rotation angle in radians. Use 6.28 for 360°, 3.14 for 180°."
+    outputs: []
+
+  - name: DetectLive
+    description: >
+      Continuously watches the camera stream each BT tick using HSV color thresholding
+      + SimpleBlobDetector. Returns RUNNING while no object is visible (keeps searching),
+      returns SUCCESS as soon as the object is detected. Never returns FAILURE on its own.
+      Designed to run inside a Parallel node alongside Rotate to scan a room:
+        <Parallel success_count="1" failure_count="1">
+          <Inverter><Rotate target_yaw="6.28"/></Inverter>
+          <DetectLive target_color="red"/>
+        </Parallel>
+      The Inverter flips Rotate SUCCESS to FAILURE so the Parallel fails when the full
+      rotation completes without detection. Supported colors: 'red', 'blue', 'green'.
+    params:
+      target_color:
+        type: string
+        required: true
+        note: "Color of the object to find. Must be one of: 'red', 'blue', 'green'"
+    outputs: []
+
+  - name: ApproachObject
+    description: >
+      Drives the robot toward a detected colored object using visual proportional control.
+      Each tick: detects the object blob in the camera frame, computes pixel error from
+      center, publishes angular correction + constant forward velocity (0.15 m/s).
+      Returns SUCCESS when the blob size exceeds stop_size_px (robot is close enough).
+      Returns FAILURE immediately if the object is lost from view.
+      Use after a successful Parallel(Rotate + DetectLive) scan to approach the found object.
+      Supported colors: 'red', 'blue', 'green'.
+    params:
+      target_color:
+        type: string
+        required: true
+        note: "Color of the object to approach. Must be one of: 'red', 'blue', 'green'"
+      stop_size_px:
+        type: float
+        required: false
+        note: "Blob diameter in pixels at which to stop approaching. Default: 100px (~0.5m distance)."
+    outputs: []
